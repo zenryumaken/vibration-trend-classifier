@@ -239,41 +239,69 @@ def solve(t, v):
         onset = (at[j - 1] + at[j]) / 2 if j > 0 else at[j]
     else:
         label = "sustained_rise" if late - early >= 0.06 else "step_stable"
-        # onset: last time the series sat at the baseline level before the
-        # sustained departure. Use a centred 3-median of the RAW log values:
-        # it is glitch-proof (a lone outlier never moves a median of 3) yet
+        # g: centred 3-median of the RAW log values (glitch-proof, yet it
         # preserves a 2-reading dip back to baseline, which is what separates
-        # a pre-onset cycle peak from the real change. Cycles return to
-        # baseline; the real change does not.
-        # The search is confined to a +-15 day window around the refine /
-        # trigger anchors: scanning from the very end would pick up late
-        # post-change cycle troughs that dip back near the threshold.
+        # a pre-onset cycle peak from the real change).
         g = [median(ay[max(0, i - 1):i + 2]) for i in range(m)]
-        # baseline level = median of the smoothed series over a 30-reading
-        # pre-change window (long enough to average over ~2 cycles, so a
-        # dip-heavy short window cannot drag it down); onset is where the
-        # series last sat within 0.05 dex of that level before the
-        # sustained departure.
-        pre_level = median(g[max(0, r - 30):r])
-        thr = pre_level + 0.05
-        t_lo = min(at[s], at[k]) - 15.0
-        t_hi = max(at[s], at[k]) + 15.0
-        lo_j = max(2, next((i for i in range(m) if at[i] >= t_lo), 2))
-        hi_j = min(m - 6, next((i for i in range(m - 1, -1, -1) if at[i] <= t_hi), m - 6))
-        onset = None
-        for j in range(hi_j, lo_j - 1, -1):
-            if g[j] > thr or g[j - 1] > thr or g[j - 2] > thr:
-                continue
-            nxt = g[j + 1:min(m, j + 6)]
-            if len(nxt) < 3 or median(nxt) <= thr:
-                continue
-            rest = g[j + 1:]
-            if len(rest) < 5 or sum(1 for x in rest if x > thr) < 0.85 * len(rest):
-                continue
-            onset = (at[j] + at[j + 1]) / 2
-            break
-        if onset is None:
-            onset = (at[s - 1] + at[s]) / 2
+        if label == "step_stable":
+            # Onset: the transition's half-height crossing. A step can arrive
+            # along a finite ramp whose foot sits inside the baseline band,
+            # so the last-baseline scan lands at the foot of the ramp (dev-6:
+            # 0.61 d early). The reference onset is the midpoint of the
+            # transition, i.e. where the series crosses halfway between the
+            # pre level and the post plateau (dev-6: between 50.95 and
+            # 51.035, midpoint 50.9925 = exact; dev-4's abrupt step crosses
+            # half-height at its step bracket, so it stays exact too).
+            plateau = late
+            half = pre_level + 0.5 * (plateau - pre_level)
+            onset = None
+            if plateau - pre_level >= 0.06:
+                for j in range(max(1, s), m):
+                    if g[j] >= half and g[j - 1] < half:
+                        # The crossing must be sustained: a slow pre-onset
+                        # creep can blip across half-height and dip back
+                        # (dev-4: creep crosses at ~72.9, then dips back
+                        # below half until the real step at 74.09). Require
+                        # the median of the next 5 readings to stay above
+                        # half before accepting the crossing.
+                        nxt = g[j + 1:min(m, j + 6)]
+                        if len(nxt) >= 3 and median(nxt) > half:
+                            onset = (at[j - 1] + at[j]) / 2
+                            break
+            if onset is None:
+                onset = (at[s - 1] + at[s]) / 2
+        else:
+            # onset: last time the series sat at the baseline level before the
+            # sustained departure. Cycles return to baseline; the real change
+            # does not.
+            # The search is confined to a +-15 day window around the refine /
+            # trigger anchors: scanning from the very end would pick up late
+            # post-change cycle troughs that dip back near the threshold.
+            # baseline level = median of the smoothed series over a 30-reading
+            # pre-change window (long enough to average over ~2 cycles, so a
+            # dip-heavy short window cannot drag it down); onset is where the
+            # series last sat within 0.05 dex of that level before the
+            # sustained departure.
+            pre_level = median(g[max(0, r - 30):r])
+            thr = pre_level + 0.05
+            t_lo = min(at[s], at[k]) - 15.0
+            t_hi = max(at[s], at[k]) + 15.0
+            lo_j = max(2, next((i for i in range(m) if at[i] >= t_lo), 2))
+            hi_j = min(m - 6, next((i for i in range(m - 1, -1, -1) if at[i] <= t_hi), m - 6))
+            onset = None
+            for j in range(hi_j, lo_j - 1, -1):
+                if g[j] > thr or g[j - 1] > thr or g[j - 2] > thr:
+                    continue
+                nxt = g[j + 1:min(m, j + 6)]
+                if len(nxt) < 3 or median(nxt) <= thr:
+                    continue
+                rest = g[j + 1:]
+                if len(rest) < 5 or sum(1 for x in rest if x > thr) < 0.85 * len(rest):
+                    continue
+                onset = (at[j] + at[j + 1]) / 2
+                break
+            if onset is None:
+                onset = (at[s - 1] + at[s]) / 2
     return label, onset
 
 
